@@ -1,0 +1,79 @@
+mod jsonpath_tests_iregexp;
+
+import ( std.testing, std.io, std.text, jsonpath )
+
+/**
+ * I-Regexp (RFC 9485) as match() and search() use it: what is an I-Regexp and what is not, and how a pattern
+ * matches - one character at a time (not one byte), `.` without line ends, Unicode categories, `^` and `$` as
+ * plain characters, match() on the whole text and search() on a part.
+ */
+
+/** a row: adds a line to `failures` when the answer is not the expected one */
+def check(failures: char_buffer, name: string, got: bool, expected: bool) {
+    if(got != expected) {
+        failures.append("\n  ").append(name).append(": got ").append("" + got);
+    }
+}
+
+def whole(pattern: string, text: string) : bool {
+    r := iregexp.whole(pattern);
+    if(r == null) { return false; }
+    return r!!.contains(text);
+}
+
+def anywhere(pattern: string, text: string) : bool {
+    r := iregexp.anywhere(pattern);
+    if(r == null) { return false; }
+    return r!!.contains(text);
+}
+
+tests "jsonpath.iregexp" {
+    test "what is an I-Regexp" {
+        failures := new char_buffer();
+        check(failures, "letters", iregexp.is_valid("abc"), true);
+        check(failures, "the empty pattern", iregexp.is_valid(""), true);
+        check(failures, "a class with a range", iregexp.is_valid("[a-z0-9_]+"), true);
+        check(failures, "a negated class", iregexp.is_valid("[^\\n\\r]"), true);
+        check(failures, "a leading and a trailing - in a class", iregexp.is_valid("[-a-]"), true);
+        check(failures, "a category", iregexp.is_valid("\\p{Lu}\\P{Nd}"), true);
+        check(failures, "a category in a class", iregexp.is_valid("[\\p{L}_]"), true);
+        check(failures, "groups and branches", iregexp.is_valid("(ab|cd)*e?"), true);
+        check(failures, "counted repeats", iregexp.is_valid("a{2}b{2,}c{2,5}"), true);
+        check(failures, "^ and $ are characters", iregexp.is_valid("^a$"), true);
+        check(failures, "\\d is not I-Regexp", iregexp.is_valid("\\d"), false);
+        check(failures, "\\w is not I-Regexp", iregexp.is_valid("\\w+"), false);
+        check(failures, "a back reference", iregexp.is_valid("(a)\\1"), false);
+        check(failures, "a lazy quantifier", iregexp.is_valid("a*?"), false);
+        check(failures, "a look ahead", iregexp.is_valid("a(?=b)"), false);
+        check(failures, "{,3}", iregexp.is_valid("a{,3}"), false);
+        check(failures, "an unknown category", iregexp.is_valid("\\p{Xx}"), false);
+        check(failures, "an unclosed group", iregexp.is_valid("(a"), false);
+        check(failures, "an unclosed class", iregexp.is_valid("[a"), false);
+        check(failures, "an empty class", iregexp.is_valid("[]"), false);
+        check(failures, "a quantifier with nothing before it", iregexp.is_valid("*a"), false);
+        check(failures, "a lone ]", iregexp.is_valid("a]"), false);
+        check(failures, "a category as the end of a range", iregexp.is_valid("[a-\\p{L}]"), false);
+        expect(failures.build()).should_be("");
+        expect_null(iregexp.whole("\\d"));
+    }
+
+    test "how a pattern matches" {
+        failures := new char_buffer();
+        check(failures, "match() takes the whole text", whole("ab", "abc"), false);
+        check(failures, "search() takes a part", anywhere("ab", "xabc"), true);
+        check(failures, "a branch is matched whole", whole("a|ab", "ab"), true);
+        check(failures, ". is one character, not one byte", whole("a.c", "aéc"), true);
+        check(failures, ". is one character among four bytes", whole(".", "😀"), true);
+        check(failures, ". takes no line feed", whole("a.c", "a\nc"), false);
+        check(failures, ". takes no carriage return", whole("a.c", "a\rc"), false);
+        check(failures, "a negated class takes one character", whole("[^a]", "é"), true);
+        check(failures, "\\p{Lu} is a capital letter in any script", whole("\\p{Lu}+", "ÄÖB"), true);
+        check(failures, "\\p{Lu} refuses small letters", whole("\\p{Lu}", "ä"), false);
+        check(failures, "\\P{L} is anything but a letter", whole("\\P{L}", "7"), true);
+        check(failures, "^ is a character", whole("^a", "^a"), true);
+        check(failures, "$ is a character", anywhere("a$", "xa$" + "y"), true);
+        check(failures, "counted repeats", whole("a{2,3}", "aaaa"), false);
+        check(failures, "escaped specials", whole("\\(\\.\\)", "(.)"), true);
+        expect(failures.build()).should_be("");
+    }
+}

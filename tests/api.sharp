@@ -1,0 +1,184 @@
+mod jsonpath_tests_api;
+
+import ( std.testing, std.io, std.data, jsonpath )
+
+/**
+ * The API as the README shows it: find_all, find and locate on a document and on text, a query read once and
+ * reused, normalized paths and JSON Pointers, and the exception for a path that is not valid. The documents are
+ * RFC 9535's bookstore (section 1.5) and a small one of users.
+ */
+
+def store() : json_value {
+    return json.parse(`
+        { "store": {
+            "book": [
+              { "category": "reference", "author": "Nigel Rees", "title": "Sayings of the Century", "price": 8.95 },
+              { "category": "fiction", "author": "Evelyn Waugh", "title": "Sword of Honour", "price": 12.99 },
+              { "category": "fiction", "author": "Herman Melville", "title": "Moby Dick", "isbn": "0-553-21311-3", "price": 8.99 },
+              { "category": "fiction", "author": "J. R. R. Tolkien", "title": "The Lord of the Rings", "isbn": "0-395-19395-8", "price": 22.99 }
+            ],
+            "bicycle": { "color": "red", "price": 399 }
+          }
+        }
+    `);
+}
+
+def users_text() : string {
+    return `{"users": [{"name": "Ada", "email": "ada@example.org", "active": true},
+                       {"name": "Alan", "email": null, "active": false}]}`;
+}
+
+/** a row of a table: adds a line to `failures` when `got` is not `expected` */
+def row(failures: char_buffer, name: string, got: string, expected: string) {
+    if(got != expected) {
+        failures.append("\n  ").append(name).append(": got ").append(got).append(", expected ").append(expected);
+    }
+}
+
+/** the values as one compact JSON array */
+def as_json(values: list<json_value>) : string {
+    all := json_value.new_array();
+    foreach(v in values) { all.add(v); }
+    return all.to_string() ?: "";
+}
+
+/** the normalized paths of what `path` selects, joined by spaces */
+def paths(doc: json_value, path: string) : string {
+    out := new char_buffer();
+    foreach(node in jsonpath.locate(doc, path)) {
+        if(out.length() > 0) { out.append(" "); }
+        out.append(node.path());
+    }
+    return out.build();
+}
+
+tests "jsonpath.api" {
+    test "the examples of RFC 9535 section 1.5 on the bookstore" {
+        doc := store();
+        failures := new char_buffer();
+        row(failures, "the authors of all books", as_json(jsonpath.find_all(doc, "$.store.book[*].author")),
+            `["Nigel Rees","Evelyn Waugh","Herman Melville","J. R. R. Tolkien"]`);
+        row(failures, "all authors", as_json(jsonpath.find_all(doc, "$..author")),
+            `["Nigel Rees","Evelyn Waugh","Herman Melville","J. R. R. Tolkien"]`);
+        row(failures, "all prices in the store", as_json(jsonpath.find_all(doc, "$.store..price")), `[8.95,12.99,8.99,22.99,399]`);
+        row(failures, "the third book", as_json(jsonpath.find_all(doc, "$..book[2].title")), `["Moby Dick"]`);
+        row(failures, "the last book", as_json(jsonpath.find_all(doc, "$..book[-1].title")), `["The Lord of the Rings"]`);
+        row(failures, "the first two books", as_json(jsonpath.find_all(doc, "$..book[:2].title")), `["Sayings of the Century","Sword of Honour"]`);
+        row(failures, "books with an isbn", as_json(jsonpath.find_all(doc, "$..book[?@.isbn].title")), `["Moby Dick","The Lord of the Rings"]`);
+        row(failures, "books under 10", as_json(jsonpath.find_all(doc, "$..book[?@.price < 10].title")), `["Sayings of the Century","Moby Dick"]`);
+        row(failures, "two selectors", as_json(jsonpath.find_all(doc, "$..book[0,1].price")), `[8.95,12.99]`);
+        row(failures, "a function", as_json(jsonpath.find_all(doc, "$..book[?length(@.title) > 15].author")),
+            `["Nigel Rees","J. R. R. Tolkien"]`);
+        row(failures, "match()", as_json(jsonpath.find_all(doc, "$..book[?match(@.author, 'H.*')].title")), `["Moby Dick"]`);
+        row(failures, "search()", as_json(jsonpath.find_all(doc, "$..book[?search(@.title, 'of the')].price")), `[8.95,22.99]`);
+        row(failures, "the root in a filter", as_json(jsonpath.find_all(doc, "$..book[?@.price > $.store.book[0].price].price")),
+            `[12.99,8.99,22.99]`);
+        row(failures, "nothing found", as_json(jsonpath.find_all(doc, "$.store.toys[*]")), `[]`);
+        expect(failures.build()).should_be("");
+    }
+
+    test "find gives the first match, null for none, and a JSON null when the value is null" {
+        doc := json.parse(users_text());
+        expect(jsonpath.find(doc, "$.users[0].email")?.as_string() ?: "none").should_be("ada@example.org");
+        expect_null(jsonpath.find(doc, "$.users[5].email"));
+        expect(jsonpath.find(doc, "$.users[1].email")!!.is_null(), "a null that is there is a JSON null");
+        expect(jsonpath.find(doc, "$.users[*].name")!!.as_string()).should_be("Ada");
+    }
+
+    test "JSON text is accepted in place of a document" {
+        failures := new char_buffer();
+        row(failures, "find_all", as_json(jsonpath.find_all(users_text(), "$.users[?@.active == true].name")), `["Ada"]`);
+        row(failures, "find", jsonpath.find(users_text(), "$.users[1].name")?.as_string() ?: "none", "Alan");
+        row(failures, "locate", jsonpath.locate(users_text(), "$.users[1].name").at(0).path(), "$['users'][1]['name']");
+        expect(failures.build()).should_be("");
+        expect_throws<json_exception>() { jsonpath.find_all("{not json", "$"); };
+    }
+
+    test "locate gives normalized paths and JSON pointers" {
+        doc := json.parse(`{"a": [10, {"b'c": 1, "d\\e": 2, "f\ng": 3, "h\u0001": 4, "é/~": 5}]}`);
+        failures := new char_buffer();
+        row(failures, "the root", paths(doc, "$"), "$");
+        row(failures, "an index", paths(doc, "$.a[0]"), "$['a'][0]");
+        row(failures, "a negative index is written as it is found", paths(doc, "$.a[-2]"), "$['a'][0]");
+        row(failures, "a quote", paths(doc, "$.a[1]['b\\'c']"), "$['a'][1]['b\\'c']");
+        row(failures, "a backslash", paths(doc, "$.a[1]['d\\\\e']"), "$['a'][1]['d\\\\e']");
+        row(failures, "a line feed", paths(doc, "$.a[1]['f\\ng']"), "$['a'][1]['f\\ng']");
+        row(failures, "another control character", paths(doc, "$.a[1]['h\\u0001']"), "$['a'][1]['h\\u0001']");
+        row(failures, "a character outside ASCII as it is", paths(doc, "$.a[1]['é/~']"), "$['a'][1]['é/~']");
+        row(failures, "a wildcard over an object", paths(doc, "$.a[1].*"),
+            "$['a'][1]['b\\'c'] $['a'][1]['d\\\\e'] $['a'][1]['f\\ng'] $['a'][1]['h\\u0001'] $['a'][1]['é/~']");
+        row(failures, "the pointer of the root", jsonpath.locate(doc, "$").at(0).pointer(), "");
+        row(failures, "a pointer escapes ~ and /", jsonpath.locate(doc, "$.a[1]['é/~']").at(0).pointer(), "/a/1/é~1~0");
+        row(failures, "a node prints as its path", jsonpath.locate(doc, "$.a[0]").at(0).to_string() ?: "", "$['a'][0]");
+        row(failures, "the value of a node", jsonpath.locate(doc, "$.a[0]").at(0).value().to_string() ?: "", "10");
+        expect(failures.build()).should_be("");
+    }
+
+    test "a query read once is used on many documents" {
+        names := jsonpath.of("$.users[?@.active == true].name");
+        expect(names.to_string() ?: "").should_be("$.users[?@.active == true].name");
+        expect(as_json(names.find_all(json.parse(users_text())))).should_be(`["Ada"]`);
+        expect(as_json(names.find_all(json.parse(`{"users": [{"name": "Grace", "active": true}]}`)))).should_be(`["Grace"]`);
+        expect(names.find(json.parse(`{"users": []}`)) == null, "nothing found is null");
+        expect(names.locate(json.parse(users_text())).at(0).path()).should_be("$['users'][0]['name']");
+        expect(jsonpath.of("$.a[0]['b']").is_singular(), "names and indexes only: singular");
+        expect(!jsonpath.of("$.a[*]").is_singular(), "a wildcard: not singular");
+        expect(!jsonpath.of("$..a").is_singular(), "a descendant segment: not singular");
+        expect(jsonpath.of("$.a[0]").parts().size()).should_be(2);
+    }
+
+    test "a path that is not valid throws with the reason and the position" {
+        failures := new char_buffer();
+        refused(failures, "$.users[0", 9, "expected ',' or ']'");
+        refused(failures, "users", 0, "a query starts with $");
+        refused(failures, " $", 0, "whitespace before the $");
+        refused(failures, "$.a ", 3, "whitespace after the end of the query");
+        refused(failures, "$[01]", 2, "an integer does not start with 0");
+        refused(failures, "$[9007199254740992]", 2, "the integer is outside -(2^53 - 1) .. 2^53 - 1");
+        refused(failures, "$['a\\x']", 4, "\\'x' is not an escape of a JSONPath string");
+        refused(failures, "$[?@.a]]", 7, "unexpected ']'");
+        refused(failures, "$[?size(@) > 1]", 3, "unknown function size() (the functions are length, count, match, search and value)");
+        refused(failures, "$[?length(@)]", 3, "length() gives a value, not true or false: compare it");
+        refused(failures, "$[?length(@.*) > 1]", 10, "argument 1 of length() must be a value: a literal, a query of one node or a function that gives a value");
+        refused(failures, "$[?@.* == 1]", 3, "a query that can select several nodes cannot be compared");
+        refused(failures, "$[?match(@.a, 'x') == true]", 3, "match() gives true or false and cannot be compared");
+        refused(failures, "$[?count(@.*, 1) > 1]", 3, "count() takes 1 argument, not 2");
+        refused(failures, "$[?1]", 3, "a literal alone is not a test: compare it");
+        expect(failures.build()).should_be("");
+        expect(!jsonpath.is_valid("$["), "is_valid answers false");
+        expect(jsonpath.is_valid("$..*"), "is_valid answers true");
+        try {
+            jsonpath.of("$.users[0");
+        } catch(bad: jsonpath_exception) {
+            expect(bad.get_message()).should_be("jsonpath: expected ',' or ']' at column 10 of \"$.users[0\"");
+        }
+        expect_throws<parse_exception>() { jsonpath.of("$["); };
+    }
+
+    test "a deep document is searched without running out of stack" {
+        depth : _int64 = 20000;
+        doc := json_value.new_array();
+        inner := doc;
+        for(i : _int64 = 1; i < depth; i++) {
+            next := json_value.new_array();
+            inner.add(next);
+            inner = next;
+        }
+        inner.add_number(1);
+        expect(jsonpath.find_all(doc, "$..*").size()).should_be(depth);
+        expect(as_json(jsonpath.find_all(doc, "$..[?@ == 1]"))).should_be(`[1]`);
+    }
+}
+
+/** a row of the table of refused paths: the position and the reason */
+def refused(failures: char_buffer, query: string, position: _int64, reason: string) {
+    try {
+        jsonpath.of(query);
+        failures.append("\n  ").append(query).append(": accepted");
+    } catch(bad: jsonpath_exception) {
+        if(bad.position != position || bad.reason != reason) {
+            failures.append("\n  ").append(query).append(": at ").append("" + bad.position).append(" \"").append(bad.reason)
+                .append("\", expected at ").append("" + position).append(" \"").append(reason).append("\"");
+        }
+    }
+}

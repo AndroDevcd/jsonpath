@@ -1,0 +1,4 @@
+mod jsonpath_tests;
+
+/** the tests of the package: jsonpath.compliance (the JSONPath Compliance Test Suite), jsonpath.api, jsonpath.iregexp */
+tests "jsonpath" { }

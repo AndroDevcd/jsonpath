@@ -1,0 +1,134 @@
+mod jsonpath_tests_compliance;
+
+import ( std.testing, std.io, std.data, jsonpath )
+
+/**
+ * The JSONPath Compliance Test Suite (github.com/jsonpath-standard/jsonpath-compliance-test-suite, BSD-2; its
+ * cts.json and license are in tests/data): one test per file of the suite's tests folder. A valid selector must
+ * give the expected values in the expected order - or one of the orders listed under "results", where the order
+ * of an object's members is left open - with the expected normalized paths; an invalid selector must be refused.
+ * Every case that fails is named in the test's message.
+ */
+
+@embed("data/cts.json")
+class cts_file { }
+
+/** the suite's cases, parsed once */
+class cts {
+    private static cases : json_value? = null;
+
+    static def all() : json_value {
+        if(cases == null) {
+            cases = json_parser.parse(cts_file.text()).member("tests");
+        }
+        return cases!!;
+    }
+}
+
+/** runs every case whose name starts with `section` + ","; the failures, one line each ("" when all pass) */
+def check_section(section: string) : string {
+    failures := new char_buffer();
+    count : _int64 = 0;
+    cases := cts.all();
+    for(i : _int64 = 0; i < cases.size(); i++) {
+        one := cases.at(i);
+        name := one.member("name").as_string();
+        if(!name.starts_with(section + ", ")) { continue; }
+        count++;
+        problem := check_case(one);
+        if(problem != "") {
+            failures.append("\n  ").append(name).append(" [").append(one.member("selector").as_string()).append("]: ").append(problem);
+        }
+    }
+    if(count == 0) { return "no cases in the section " + section; }
+    return failures.build();
+}
+
+/** "" when the case passes, else what went wrong */
+def check_case(one: json_value) : string {
+    selector := one.member("selector").as_string();
+    if(one.bool_or("invalid_selector", false)) {
+        if(jsonpath.is_valid(selector)) { return "accepted, but the selector is invalid"; }
+        return "";
+    }
+    query : jsonpath_query? = null;
+    try {
+        query = jsonpath.of(selector);
+    } catch(bad: jsonpath_exception) {
+        return "refused: " + bad.get_message();
+    }
+    nodes := query!!.locate(one.member("document"));
+    if(one.has("result")) {
+        return compare(nodes, one.member("result"), one.member("result_paths"));
+    }
+    alternatives := one.member("results");
+    paths := one.member("results_paths");
+    first : string = "";
+    for(k : _int64 = 0; k < alternatives.size(); k++) {
+        problem := compare(nodes, alternatives.at(k), paths.at(k));
+        if(problem == "") { return ""; }
+        if(k == 0) { first = problem; }
+    }
+    return "none of the " + alternatives.size() + " allowed orders: " + first;
+}
+
+/** "" when the nodes have the expected values and paths, in order */
+def compare(nodes: list<jsonpath_node>, values: json_value, paths: json_value) : string {
+    got := json_value.new_array();
+    got_paths := json_value.new_array();
+    foreach(node in nodes) {
+        got.add(node.value());
+        got_paths.add_string(node.path());
+    }
+    if(!got.equals_value(values)) {
+        return "values " + got.to_string() + ", expected " + values.to_string();
+    }
+    if(!got_paths.equals_value(paths)) {
+        return "paths " + got_paths.to_string() + ", expected " + paths.to_string();
+    }
+    return "";
+}
+
+/** the sections the tests below cover */
+def sections() : list<string> {
+    all := new list<string>();
+    foreach(name in new string[] { "basic", "filter", "index selector", "name selector", "slice selector",
+            "functions, count", "functions, length", "functions, match", "functions, search", "functions, value",
+            "whitespace, filter", "whitespace, functions", "whitespace, operators", "whitespace, selectors", "whitespace, slice" }) {
+        all.add(name);
+    }
+    return all;
+}
+
+tests "jsonpath.compliance" {
+    test "every case of the suite is in one of the sections" {
+        cases := cts.all();
+        outside := new char_buffer();
+        for(i : _int64 = 0; i < cases.size(); i++) {
+            name := cases.at(i).member("name").as_string();
+            found : bool = false;
+            foreach(section in sections()) {
+                if(name.starts_with(section + ", ")) { found = true; }
+            }
+            if(!found) { outside.append("\n  ").append(name); }
+        }
+        note("cases", cases.size());
+        expect(cases.size()).should_be(753);
+        expect(outside.build()).should_be("");
+    }
+    test "basic" { expect(check_section("basic")).should_be(""); }
+    test "filter" { expect(check_section("filter")).should_be(""); }
+    test "index selector" { expect(check_section("index selector")).should_be(""); }
+    test "name selector" { expect(check_section("name selector")).should_be(""); }
+    test "slice selector" { expect(check_section("slice selector")).should_be(""); }
+    test "functions, count" { expect(check_section("functions, count")).should_be(""); }
+    test "functions, length" { expect(check_section("functions, length")).should_be(""); }
+    test "functions, match" { expect(check_section("functions, match")).should_be(""); }
+    test "functions, search" { expect(check_section("functions, search")).should_be(""); }
+    test "functions, value" { expect(check_section("functions, value")).should_be(""); }
+    test "whitespace, filter" { expect(check_section("whitespace, filter")).should_be(""); }
+    test "whitespace, functions" { expect(check_section("whitespace, functions")).should_be(""); }
+    test "whitespace, operators" { expect(check_section("whitespace, operators")).should_be(""); }
+    test "whitespace, selectors" { expect(check_section("whitespace, selectors")).should_be(""); }
+    test "whitespace, slice" { expect(check_section("whitespace, slice")).should_be(""); }
+}
