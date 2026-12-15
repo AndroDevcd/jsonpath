@@ -1,0 +1,288 @@
+mod jsonpath;
+
+import ( std.io, std.text )
+
+/**
+ * I-Regexp (RFC 9485), the interoperable regular expressions that JSONPath's match() and search() take: checked,
+ * and translated for std.text's regex (PCRE2 in the VM).
+ *
+ *     iregexp.is_valid("[a-z]+\\p{Nd}")              true
+ *     iregexp.is_valid("a{,3}")                     false: not I-Regexp
+ *     r := iregexp.whole("ab.")!!;                  a std regex for the whole text: r.contains("abc") is true
+ *     r := iregexp.anywhere("b.")!!;                for a part of it: r.contains("abc") is true
+ *
+ * What the translation does: the pattern runs in UTF-8 mode, so `.` and a class take one character, not one byte,
+ * and `\p{Lu}` / `\P{L}` are Unicode's categories; `.` is `[^\n\r]` as RFC 9485 says; `^` and `$` are plain
+ * characters (I-Regexp has no anchors); whole() is anchored at both ends. What I-Regexp leaves out - back
+ * references, look-around, `\d`, `\w`, lazy quantifiers, anchors - is refused by is_valid() and gives null here.
+ *
+ * The check is python-jsonpath's (check_iregexp, MIT): a pattern of the RFC's grammar, classes with ranges,
+ * the single-character escapes `\( \) \* \+ \- \. \? \[ \\ \] \^ \n \r \t \{ \| \}`, and the categories
+ * L M N P S Z C with their two-letter subcategories.
+ */
+class iregexp {
+    /** the two-letter (and one-letter) Unicode categories I-Regexp names */
+    private static const categories : string = " L M N P S Z C Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So Zs Zl Zp Cc Cf Cn Co Cs ";
+    /** the characters that may follow a backslash on their own */
+    private static const single_escapes : string = "()*+-.?[\\]^nrt{|}";
+
+    /** true when `pattern` is an I-Regexp (RFC 9485) */
+    static def is_valid(pattern: string) : bool {
+        codes := code_points(pattern);
+        length : _int64 = sizeof(codes);
+        pos : _int64 = 0;
+        depth : _int64 = 0;
+        expect_atom : bool = true;
+        while(pos < length) {
+            c : _int64 = codes[pos];
+            if(c == '(') {
+                depth++;
+                pos++;
+                expect_atom = true;
+            } else if(c == ')') {
+                if(depth == 0) { return false; }
+                depth--;
+                pos++;
+                expect_atom = false;
+            } else if(c == '|') {
+                pos++;
+                expect_atom = true;
+            } else if(c == '*' || c == '+' || c == '?') {
+                if(expect_atom) { return false; }
+                pos++;
+                expect_atom = true;
+            } else if(c == '{') {
+                if(expect_atom) { return false; }
+                pos = check_range(codes, pos + 1);
+                if(pos < 0) { return false; }
+                expect_atom = true;
+            } else if(c == '[') {
+                pos = check_class(codes, pos + 1);
+                if(pos < 0) { return false; }
+                expect_atom = false;
+            } else if(c == '\\') {
+                pos = check_escape(codes, pos + 1);
+                if(pos < 0) { return false; }
+                expect_atom = false;
+            } else if(c == ']' || c == '}') {
+                return false;
+            } else {
+                pos++;
+                expect_atom = false;
+            }
+        }
+        return depth == 0;
+    }
+
+    /** a std regex that is true when the whole text matches the I-Regexp `pattern` (match()); null when it is not one */
+    static def whole(pattern: string) : regex? {
+        return compile(pattern, true);
+    }
+
+    /** a std regex that is true when a part of the text matches the I-Regexp `pattern` (search()); null when it is not one */
+    static def anywhere(pattern: string) : regex? {
+        return compile(pattern, false);
+    }
+
+    /** the PCRE2 pattern for an I-Regexp (assumed valid), anchored at both ends or not (what whole() and anywhere() compile) */
+    private static def translate(pattern: string, anchored: bool) : string {
+        source : _int8[] = pattern.data ?: new _int8[0];
+        n : _int64 = sizeof(source);
+        out := new char_buffer(n + 24);
+        out.append("(*UTF)");
+        if(anchored) { out.append("\\A"); }
+        out.append("(?:");
+        pos : _int64 = 0;
+        while(pos < n) {
+            c : _int64 = source[pos];
+            if(c == '.') {
+                out.append("[^\\n\\r]");
+                pos++;
+            } else if(c == '^' || c == '$') {
+                out.append_char('\\');
+                out.append_char(c);
+                pos++;
+            } else if(c == '[') {
+                out.append_char(c);
+                pos++;
+                while(pos < n) {
+                    k : _int64 = source[pos];
+                    out.append_char(k);
+                    pos++;
+                    if(k == '\\') {
+                        if(pos < n) {
+                            out.append_char(source[pos]);
+                            pos++;
+                        }
+                    } else if(k == ']') {
+                        break;
+                    }
+                }
+            } else if(c == '\\') {
+                out.append_char(c);
+                pos++;
+                if(pos < n) {
+                    out.append_char(source[pos]);
+                    pos++;
+                }
+            } else {
+                out.append_char(c);
+                pos++;
+            }
+        }
+        out.append(")");
+        if(anchored) { out.append("\\z"); }
+        return out.build();
+    }
+
+    private static def compile(pattern: string, anchored: bool) : regex? {
+        if(!is_valid(pattern)) { return null; }
+        try {
+            return new regex(translate(pattern, anchored));
+        } catch(problem: exception) {
+            return null;
+        }
+    }
+
+    // ---------------------------------------------------------------- the parts of the check
+
+    /** `{n}`, `{n,}`, `{n,m}` from after the `{`; the position after the `}`, or -1 */
+    private static def check_range(codes: _int64[], start: _int64) : _int64 {
+        pos : _int64 = start;
+        digits_first : bool = false;
+        comma : bool = false;
+        while(pos < sizeof(codes)) {
+            c : _int64 = codes[pos];
+            if(c >= '0' && c <= '9') {
+                if(!comma) { digits_first = true; }
+                pos++;
+            } else if(c == ',') {
+                if(comma || !digits_first) { return -1; }
+                comma = true;
+                pos++;
+            } else if(c == '}') {
+                if(!digits_first) { return -1; }
+                return pos + 1;
+            } else {
+                return -1;
+            }
+        }
+        return -1;
+    }
+
+    /** a class from after the `[`; the position after the `]`, or -1 */
+    private static def check_class(codes: _int64[], start: _int64) : _int64 {
+        length : _int64 = sizeof(codes);
+        pos : _int64 = start;
+        if(pos >= length) { return -1; }
+        if(codes[pos] == '^') { pos++; }
+        has_item : bool = false;
+        if(pos < length && codes[pos] == '-') {
+            has_item = true;
+            pos++;
+        }
+        while(pos < length) {
+            c : _int64 = codes[pos];
+            if(c == ']') {
+                if(has_item) { return pos + 1; }
+                return -1;
+            }
+            if(c == '-' && pos + 1 < length && codes[pos + 1] == ']') { return pos + 2; }
+            next : _int64 = class_atom(codes, pos);
+            if(next < 0) { return -1; }
+            plain : bool = next < 1000000000;
+            if(!plain) { next -= 1000000000; }
+            pos = next;
+            has_item = true;
+            if(plain && pos < length && codes[pos] == '-') {
+                if(pos + 1 < length && codes[pos + 1] == ']') { return pos + 2; }
+                pos++;
+                after : _int64 = class_atom(codes, pos);
+                if(after < 0 || after >= 1000000000) { return -1; }
+                pos = after;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * one item of a class at `pos`: the position after it, plus 1000000000 when it is a category (which cannot be
+     * the end of a range), or -1
+     */
+    private static def class_atom(codes: _int64[], pos: _int64) : _int64 {
+        length : _int64 = sizeof(codes);
+        if(pos >= length) { return -1; }
+        c : _int64 = codes[pos];
+        if(c == '\\') {
+            if(pos + 1 >= length) { return -1; }
+            e : _int64 = codes[pos + 1];
+            if(is_single_escape(e)) { return pos + 2; }
+            if(e == 'p' || e == 'P') {
+                after : _int64 = check_category(codes, pos + 2);
+                if(after < 0) { return -1; }
+                return after + 1000000000;
+            }
+            return -1;
+        }
+        if(c == '-' || c == '[' || c == ']') { return -1; }
+        return pos + 1;
+    }
+
+    /** after a backslash outside a class; the position after the escape, or -1 */
+    private static def check_escape(codes: _int64[], pos: _int64) : _int64 {
+        if(pos >= sizeof(codes)) { return -1; }
+        e : _int64 = codes[pos];
+        if(is_single_escape(e)) { return pos + 1; }
+        if(e == 'p' || e == 'P') { return check_category(codes, pos + 1); }
+        return -1;
+    }
+
+    /** `{Lu}` at `pos`; the position after the `}`, or -1 */
+    private static def check_category(codes: _int64[], pos: _int64) : _int64 {
+        length : _int64 = sizeof(codes);
+        if(pos >= length || codes[pos] != '{') { return -1; }
+        close : _int64 = pos + 1;
+        while(close < length && codes[close] != '}') { close++; }
+        if(close >= length) { return -1; }
+        name := new char_buffer();
+        for(i : _int64 = pos + 1; i < close; i++) {
+            if(codes[i] < 'A' || codes[i] > 'z') { return -1; }
+            name.append_char(codes[i]);
+        }
+        if(name.length() == 0) { return -1; }
+        if(!io_strings.contains(categories, " " + name.build() + " ")) { return -1; }
+        return close + 1;
+    }
+
+    private static def is_single_escape(c: _int64) : bool {
+        if(c < 0 || c > 127) { return false; }
+        return io_strings.index_of(single_escapes, c) >= 0;
+    }
+
+    /** the code points of a UTF-8 text (a byte that is not part of a valid sequence counts as one) */
+    private static def code_points(text: string) : _int64[] {
+        bytes : _int8[] = text.data ?: new _int8[0];
+        n : _int64 = sizeof(bytes);
+        found := new _int64[n];
+        count : _int64 = 0;
+        i : _int64 = 0;
+        while(i < n) {
+            b : _int64 = bytes[i] & 255;
+            extra : _int64 = 0;
+            code : _int64 = b;
+            if(b >= 0xF0) { extra = 3; code = b & 0x07; }
+            else if(b >= 0xE0) { extra = 2; code = b & 0x0F; }
+            else if(b >= 0xC0) { extra = 1; code = b & 0x1F; }
+            if(i + extra >= n + 0 && extra > 0) { extra = 0; code = b; }
+            for(k : _int64 = 1; k <= extra; k++) {
+                code = (code << 6) | (bytes[i + k] & 0x3F);
+            }
+            found[count] = code;
+            count++;
+            i += extra + 1;
+        }
+        result := new _int64[count];
+        for(k : _int64 = 0; k < count; k++) { result[k] = found[k]; }
+        return result;
+    }
+}

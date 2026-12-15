@@ -1,0 +1,81 @@
+mod jsonpath;
+
+import ( std.data )
+
+/**
+ * JSONPath (RFC 9535): pick values out of a JSON document with a path.
+ *
+ *     doc := json.parse(text);
+ *     names := jsonpath.find_all(doc, "$.users[*].name");        // every match: list<json_value>
+ *     email := jsonpath.find(doc, "$.users[0].email");           // the first match, or null
+ *     cheap := jsonpath.find_all(doc, "$..book[?@.price < 10].title");
+ *
+ *     jsonpath.find_all(text, "$.users[*].name")                 // the same on JSON text (parsed first)
+ *
+ * The path language is the standard's, all of it: `$` the root, `.name` and `['name']`, `[0]` and `[-1]`, slices
+ * `[1:5:2]`, the wildcard `*`, several selectors `['a', 'b']`, the descendant segment `..`, and filters `[?...]` with
+ * `==` `!=` `<` `<=` `>` `>=`, `&&` `||` `!`, parentheses, existence tests (`[?@.isbn]`), `@` the current node, `$`
+ * the root, and the functions length(), count(), match(), search() and value() (match() and search() take an
+ * I-Regexp, RFC 9485).
+ *
+ * The expert's door: a path used again and again is read once with jsonpath.of(path) (a jsonpath_query), and
+ * locate() gives each value with its place in the document:
+ *
+ *     prices := jsonpath.of("$..price");
+ *     foreach(node in prices.locate(doc)) {
+ *         println(node.path() + " = " + node.value());           // $['store']['book'][0]['price'] = 8.95
+ *     }
+ *
+ * A path that is not valid throws jsonpath_exception, with the reason and the column. The values found are the
+ * document's own, not copies.
+ *
+ * A port of python-jsonpath (James Prior, MIT) in its RFC 9535 mode, proven by the JSONPath Compliance Test Suite.
+ * Python's analogue is python-jsonpath / jsonpath-ng, Java's is Jayway JsonPath, Go's is
+ * github.com/theory/jsonpath. Everything here is static.
+ */
+class jsonpath {
+    /** every value `path` selects in `doc`, in order (an empty list when nothing matches) */
+    static def find_all(doc: json_value, path: string) : list<json_value> {
+        return new jsonpath_query(path).find_all(doc);
+    }
+
+    /** every value `path` selects in the JSON `text` (which is parsed first; bad JSON throws json_exception) */
+    static def find_all(text: string, path: string) : list<json_value> {
+        return new jsonpath_query(path).find_all(json_parser.parse(text));
+    }
+
+    /** the first value `path` selects in `doc`, or null when nothing matches */
+    static def find(doc: json_value, path: string) : json_value? {
+        return new jsonpath_query(path).find(doc);
+    }
+
+    /** the first value `path` selects in the JSON `text`, or null when nothing matches */
+    static def find(text: string, path: string) : json_value? {
+        return new jsonpath_query(path).find(json_parser.parse(text));
+    }
+
+    /** every value `path` selects in `doc` with its place: `node.value()`, `node.path()` ($['a'][0]), `node.pointer()` (/a/0) */
+    static def locate(doc: json_value, path: string) : list<jsonpath_node> {
+        return new jsonpath_query(path).locate(doc);
+    }
+
+    /** every value `path` selects in the JSON `text` with its place */
+    static def locate(text: string, path: string) : list<jsonpath_node> {
+        return new jsonpath_query(path).locate(json_parser.parse(text));
+    }
+
+    /** `path` read once, to be run on many documents; throws jsonpath_exception when it is not valid */
+    static def of(path: string) : jsonpath_query {
+        return new jsonpath_query(path);
+    }
+
+    /** true when `path` is a valid JSONPath query */
+    static def is_valid(path: string) : bool {
+        try {
+            new jsonpath_parser(path).parse();
+            return true;
+        } catch(bad: jsonpath_exception) {
+            return false;
+        }
+    }
+}

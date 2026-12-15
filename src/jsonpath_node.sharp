@@ -1,0 +1,136 @@
+mod jsonpath;
+
+import ( std.io, std.data )
+
+/**
+ * One result of a query with its place in the document (a "node" in RFC 9535's words): the value, and where it
+ * is as a normalized path (section 2.7) or a JSON Pointer (RFC 6901).
+ *
+ *     foreach(node in jsonpath.locate(doc, "$..price")) {
+ *         println(node.path() + " = " + node.value());   // $['store']['book'][0]['price'] = 8.95
+ *     }
+ *     node.pointer()                                    // /store/book/0/price
+ *
+ * The value is the document's own value, not a copy: changing it changes the document. The path is built when
+ * asked for, from the chain of parents, so locating costs little more than finding.
+ */
+class jsonpath_node {
+    private found : json_value;
+    private parent : jsonpath_node?;
+    /** the member name that leads here from the parent, or null when an index does */
+    private name : string?;
+    private index : _int64 = 0;
+
+    /** the root of a document */
+    jsonpath_node(root: json_value) {
+        found = root;
+        parent = null;
+        name = null;
+    }
+
+    private jsonpath_node(value: json_value, parent: jsonpath_node, name: string?, index: _int64) {
+        found = value;
+        self->parent = parent;
+        self->name = name;
+        self->index = index;
+    }
+
+    /** the node of `value`, the member `name` of this node's value */
+    def member(name: string, value: json_value) : jsonpath_node {
+        return new jsonpath_node(value, self, name, 0);
+    }
+
+    /** the node of `value`, the element `index` of this node's value */
+    def element(index: _int64, value: json_value) : jsonpath_node {
+        return new jsonpath_node(value, self, null, index);
+    }
+
+    /** the value found */
+    def value() : json_value {
+        return found;
+    }
+
+    /** the normalized path of the value: `$`, then `['name']` or `[index]` for each step - `$['store']['book'][0]` */
+    def path() : string {
+        steps := chain();
+        out := new char_buffer();
+        out.append_char('$');
+        foreach(step in steps) {
+            out.append_char('[');
+            if(step.name == null) {
+                out.append("" + step.index);
+            } else {
+                out.append_char('\'');
+                escape_name(out, step.name!!);
+                out.append_char('\'');
+            }
+            out.append_char(']');
+        }
+        return out.build();
+    }
+
+    /** the place of the value as a JSON Pointer (RFC 6901): "" for the root, else `/store/book/0` (`~` as `~0`, `/` as `~1`) */
+    def pointer() : string {
+        steps := chain();
+        out := new char_buffer();
+        foreach(step in steps) {
+            out.append_char('/');
+            if(step.name == null) {
+                out.append("" + step.index);
+            } else {
+                bytes : _int8[] = step.name!!.data ?: new _int8[0];
+                for(i : _int64 = 0; i < sizeof(bytes); i++) {
+                    c : _int64 = bytes[i];
+                    if(c == '~') { out.append("~0"); }
+                    else if(c == '/') { out.append("~1"); }
+                    else { out.append_char(c); }
+                }
+            }
+        }
+        return out.build();
+    }
+
+    /** the path, as path() */
+    override def to_string() : string? {
+        return path();
+    }
+
+    /** the nodes from the root's child down to this one */
+    private def chain() : list<jsonpath_node> {
+        steps := new list<jsonpath_node>();
+        current : jsonpath_node? = self;
+        while(current != null && current!!.parent != null) {
+            steps.add(current!!);
+            current = current!!.parent;
+        }
+        steps.reverse();
+        return steps;
+    }
+
+    /** a member name as a normalized path writes it: `'` and `\` escaped, control characters as \b \f \n \r \t or \u00xx */
+    private static def escape_name(out: char_buffer, name: string) {
+        bytes : _int8[] = name.data ?: new _int8[0];
+        for(i : _int64 = 0; i < sizeof(bytes); i++) {
+            c : _int64 = bytes[i];
+            if(c == '\'') { out.append("\\'"); }
+            else if(c == '\\') { out.append("\\\\"); }
+            else if(c == 8) { out.append("\\b"); }
+            else if(c == 12) { out.append("\\f"); }
+            else if(c == 10) { out.append("\\n"); }
+            else if(c == 13) { out.append("\\r"); }
+            else if(c == 9) { out.append("\\t"); }
+            else if(c >= 0 && c < 32) {
+                out.append("\\u00");
+                out.append_char(hex_digit(c >> 4));
+                out.append_char(hex_digit(c & 15));
+            } else {
+                out.append_char(c);
+            }
+        }
+    }
+
+    private static def hex_digit(d: _int64) : _int64 {
+        if(d < 10) { return '0' + d; }
+        return 'a' + d - 10;
+    }
+}

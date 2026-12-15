@@ -1,0 +1,32 @@
+mod jsonpath;
+
+/**
+ * Thrown for a query that is not valid JSONPath (RFC 9535): a syntax error, a number outside the range of the
+ * standard, a function that is not known, or a function used where its result cannot go (`length(@) > 1` is fine,
+ * `$[?length(@)]` is not: a number is not true or false).
+ *
+ *     try {
+ *         jsonpath.of("$.users[0");
+ *     } catch(bad: jsonpath_exception) {
+ *         println(bad.get_message());     // jsonpath: expected ',' or ']' at column 10 of "$.users[0"
+ *         println(bad.position);          // 9 (from 0)
+ *     }
+ *
+ * It is a parse_exception, so code that catches parse_exception catches this too.
+ */
+class jsonpath_exception base parse_exception {
+    /** the index of the character in the query where the problem was found, from 0 */
+    position : _int64 = 0;
+    /** the query that was refused */
+    query : string = "";
+    /** what is wrong, without the place ("expected ',' or ']'") */
+    reason : string = "";
+
+    /** `reason` found at `position` (from 0) of `query`; the message says both, with the column counted from 1 */
+    jsonpath_exception(reason: string, query: string, position: _int64)
+        -> base("jsonpath: " + reason + " at column " + (position + 1) + " of \"" + query + "\"") {
+        self->reason = reason;
+        self->query = query;
+        self->position = position;
+    }
+}

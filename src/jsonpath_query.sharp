@@ -1,0 +1,448 @@
+mod jsonpath;
+
+import ( std.io, std.data, std.text )
+
+/**
+ * A JSONPath query read once and run on many documents - the fast way when the same path is used again and again.
+ *
+ *     names := jsonpath.of("$.users[?@.active].name");      // throws jsonpath_exception for an invalid query
+ *     foreach(doc in documents) {
+ *         println(names.find_all(doc));                       // list<json_value>
+ *     }
+ *     first := names.find(doc);                               // the first match, or null
+ *     foreach(node in names.locate(doc)) {                    // values with their normalized paths
+ *         println(node.path() + " " + node.value());
+ *     }
+ *
+ * A query is not changed by running it, so one query can be used by several threads at the same time.
+ * The values found are the document's own (not copies). Results come in the order RFC 9535 gives them: the
+ * order of the selectors, arrays in their order, objects in the order of their members, a node before what is
+ * below it.
+ */
+class jsonpath_query {
+    private source : string;
+    private segments : list<jsonpath_segment>;
+    private singular : bool = true;
+
+    /** reads `query`; throws jsonpath_exception when it is not valid */
+    jsonpath_query(query: string) {
+        source = query;
+        segments = new jsonpath_parser(query).parse();
+        foreach(segment in segments) {
+            if(!segment.is_singular()) { singular = false; }
+        }
+    }
+
+    /** every value the query selects in `doc`, in order (an empty list when nothing matches) */
+    def find_all(doc: json_value) : list<json_value> {
+        run := new jsonpath_run(doc);
+        found := new list<json_value>();
+        run.select(segments, doc, null, found, null);
+        return found;
+    }
+
+    /** the first value the query selects in `doc`, or null when it selects nothing (a JSON null that is found is a json_value) */
+    def find(doc: json_value) : json_value? {
+        found := find_all(doc);
+        if(found.size() == 0) { return null; }
+        return found.at(0);
+    }
+
+    /** every node the query selects in `doc`: the value with its normalized path (`node.path()`) and JSON Pointer */
+    def locate(doc: json_value) : list<jsonpath_node> {
+        run := new jsonpath_run(doc);
+        found := new list<json_value>();
+        nodes := new list<jsonpath_node>();
+        run.select(segments, doc, new jsonpath_node(doc), found, nodes);
+        return nodes;
+    }
+
+    /** true when the query can select at most one node: only names and indexes, no wildcard, slice, filter or `..` */
+    def is_singular() : bool {
+        return singular;
+    }
+
+    /** the segments, for code that walks the query itself */
+    def parts() : list<jsonpath_segment> {
+        return segments;
+    }
+
+    /** the query as it was written */
+    override def to_string() : string? {
+        return source;
+    }
+}
+
+/**
+ * One run of a query over one document: the root that `$` in a filter means, and the regular expressions of
+ * match() and search() made during the run. Used by jsonpath_query; one per call, so queries stay thread safe.
+ */
+class jsonpath_run {
+    private root : json_value;
+    private wholes : dictionary<string, regex>? = null;
+    private parts : dictionary<string, regex>? = null;
+    private refused : dictionary<string, bool>? = null;
+
+    jsonpath_run(root: json_value) {
+        self->root = root;
+    }
+
+    /**
+     * Applies `segments` to `start`, adding what is selected to `values` - and, when `nodes` is given, to `nodes`
+     * with their places (`at` is then the node of `start`).
+     */
+    def select(segments: list<jsonpath_segment>, start: json_value, at: jsonpath_node?, values: list<json_value>, nodes: list<jsonpath_node>?) {
+        tracking : bool = nodes != null;
+        current := new list<json_value>();
+        current.add(start);
+        places : list<jsonpath_node>? = null;
+        if(tracking) {
+            places = new list<jsonpath_node>();
+            places!!.add(at!!);
+        }
+        foreach(segment in segments) {
+            next := new list<json_value>();
+            next_places : list<jsonpath_node>? = null;
+            if(tracking) { next_places = new list<jsonpath_node>(); }
+            for(i : _int64 = 0; i < current.size(); i++) {
+                place : jsonpath_node? = null;
+                if(tracking) { place = places!!.at(i); }
+                if(segment.descendant) {
+                    descend(segment, current.at(i), place, next, next_places);
+                } else {
+                    apply(segment, current.at(i), place, next, next_places);
+                }
+            }
+            current = next;
+            places = next_places;
+            if(current.size() == 0) { break; }
+        }
+        for(i : _int64 = 0; i < current.size(); i++) {
+            values.add(current.at(i));
+            if(tracking) { nodes!!.add(places!!.at(i)); }
+        }
+    }
+
+    /** the selectors of a child segment applied to one node */
+    private def apply(segment: jsonpath_segment, value: json_value, place: jsonpath_node?, out: list<json_value>, out_places: list<jsonpath_node>?) {
+        foreach(selector in segment.selectors) {
+            choose(selector, value, place, out, out_places);
+        }
+    }
+
+    /** a descendant segment: the selectors applied to the node and to every node below it, a node before its children */
+    private def descend(segment: jsonpath_segment, value: json_value, place: jsonpath_node?, out: list<json_value>, out_places: list<jsonpath_node>?) {
+        tracking : bool = out_places != null;
+        stack := new list<json_value>();
+        stack_places := new list<jsonpath_node>();
+        stack.add(value);
+        if(tracking) { stack_places.add(place!!); }
+        while(stack.size() > 0) {
+            here := stack.pop_last();
+            here_place : jsonpath_node? = null;
+            if(tracking) { here_place = stack_places.pop_last(); }
+            apply(segment, here, here_place, out, out_places);
+            // the children, the last first, so that the first comes off the stack next
+            if(here.is_array()) {
+                for(i : _int64 = here.size() - 1; i >= 0; i--) {
+                    child := here.at(i);
+                    stack.add(child);
+                    if(tracking) { stack_places.add(here_place!!.element(i, child)); }
+                }
+            } else if(here.is_object()) {
+                for(i : _int64 = here.size() - 1; i >= 0; i--) {
+                    child := here.value_at(i);
+                    stack.add(child);
+                    if(tracking) { stack_places.add(here_place!!.member(here.shared_key_at(i), child)); }
+                }
+            }
+        }
+    }
+
+    /** one selector applied to one node */
+    private def choose(selector: jsonpath_selector, value: json_value, place: jsonpath_node?, out: list<json_value>, out_places: list<jsonpath_node>?) {
+        tracking : bool = out_places != null;
+        kind : _int64 = selector.kind;
+        if(kind == jsonpath_selector.by_name) {
+            if(!value.is_object()) { return; }
+            found := value.find(selector.name);
+            if(found == null) { return; }
+            out.add(found!!);
+            if(tracking) { out_places!!.add(place!!.member(selector.name, found!!)); }
+        } else if(kind == jsonpath_selector.wildcard) {
+            if(value.is_array()) {
+                for(i : _int64 = 0; i < value.size(); i++) {
+                    child := value.at(i);
+                    out.add(child);
+                    if(tracking) { out_places!!.add(place!!.element(i, child)); }
+                }
+            } else if(value.is_object()) {
+                for(i : _int64 = 0; i < value.size(); i++) {
+                    child := value.value_at(i);
+                    out.add(child);
+                    if(tracking) { out_places!!.add(place!!.member(value.shared_key_at(i), child)); }
+                }
+            }
+        } else if(kind == jsonpath_selector.by_index) {
+            if(!value.is_array()) { return; }
+            i : _int64 = selector.index;
+            if(i < 0) { i = value.size() + i; }
+            if(i < 0 || i >= value.size()) { return; }
+            child := value.at(i);
+            out.add(child);
+            if(tracking) { out_places!!.add(place!!.element(i, child)); }
+        } else if(kind == jsonpath_selector.slice) {
+            if(!value.is_array()) { return; }
+            slice(selector, value, place, out, out_places);
+        } else {
+            condition := selector.condition!!;
+            if(value.is_array()) {
+                for(i : _int64 = 0; i < value.size(); i++) {
+                    child := value.at(i);
+                    if(test(condition, child)) {
+                        out.add(child);
+                        if(tracking) { out_places!!.add(place!!.element(i, child)); }
+                    }
+                }
+            } else if(value.is_object()) {
+                for(i : _int64 = 0; i < value.size(); i++) {
+                    child := value.value_at(i);
+                    if(test(condition, child)) {
+                        out.add(child);
+                        if(tracking) { out_places!!.add(place!!.member(value.shared_key_at(i), child)); }
+                    }
+                }
+            }
+        }
+    }
+
+    /** the slice of an array, as section 2.3.4.2.2 computes its bounds */
+    private def slice(selector: jsonpath_selector, value: json_value, place: jsonpath_node?, out: list<json_value>, out_places: list<jsonpath_node>?) {
+        tracking : bool = out_places != null;
+        step : _int64 = selector.step;
+        if(step == 0) { return; }
+        length : _int64 = value.size();
+        if(step > 0) {
+            start : _int64 = 0;
+            end : _int64 = length;
+            if(selector.has_start) { start = normalize(selector.start, length); }
+            if(selector.has_end) { end = normalize(selector.end, length); }
+            lower : _int64 = min(max(start, 0), length);
+            upper : _int64 = min(max(end, 0), length);
+            i : _int64 = lower;
+            while(i < upper) {
+                child := value.at(i);
+                out.add(child);
+                if(tracking) { out_places!!.add(place!!.element(i, child)); }
+                i += step;
+            }
+        } else {
+            start : _int64 = length - 1;
+            end : _int64 = 0 - length - 1;
+            if(selector.has_start) { start = normalize(selector.start, length); }
+            if(selector.has_end) { end = normalize(selector.end, length); }
+            upper : _int64 = min(max(start, -1), length - 1);
+            lower : _int64 = min(max(end, -1), length - 1);
+            i : _int64 = upper;
+            while(lower < i) {
+                child := value.at(i);
+                out.add(child);
+                if(tracking) { out_places!!.add(place!!.element(i, child)); }
+                i += step;
+            }
+        }
+    }
+
+    private static def normalize(i: _int64, length: _int64) : _int64 {
+        if(i >= 0) { return i; }
+        return length + i;
+    }
+
+    private static def min(a: _int64, b: _int64) : _int64 {
+        if(a < b) { return a; }
+        return b;
+    }
+
+    private static def max(a: _int64, b: _int64) : _int64 {
+        if(a > b) { return a; }
+        return b;
+    }
+
+    // ---------------------------------------------------------------- filter expressions
+
+    /** a logical expression for the node `current` */
+    private def test(e: jsonpath_expression, current: json_value) : bool {
+        kind : _int64 = e.kind;
+        if(kind == jsonpath_expression.comparison) {
+            return compare(e.comparator, value_of(e.operands.at(0), current), value_of(e.operands.at(1), current));
+        }
+        if(kind == jsonpath_expression.query) {
+            if(e.singular) { return walk(e, current) != null; }
+            return nodes_of(e, current).size() > 0;
+        }
+        if(kind == jsonpath_expression.both) {
+            foreach(operand in e.operands) {
+                if(!test(operand, current)) { return false; }
+            }
+            return true;
+        }
+        if(kind == jsonpath_expression.either) {
+            foreach(operand in e.operands) {
+                if(test(operand, current)) { return true; }
+            }
+            return false;
+        }
+        if(kind == jsonpath_expression.negation) {
+            return !test(e.operands.at(0), current);
+        }
+        if(kind == jsonpath_expression.call) {
+            return logical_call(e, current);
+        }
+        return false;
+    }
+
+    /** a value-typed expression: the value, or null for "Nothing" */
+    private def value_of(e: jsonpath_expression, current: json_value) : json_value? {
+        kind : _int64 = e.kind;
+        if(kind == jsonpath_expression.literal) { return e.constant; }
+        if(kind == jsonpath_expression.query) { return walk(e, current); }
+        if(kind == jsonpath_expression.call) {
+            function : _int64 = e.called;
+            if(function == jsonpath_expression.length_function) {
+                argument := value_of(e.operands.at(0), current);
+                if(argument == null) { return null; }
+                found := argument!!;
+                if(found.is_string()) { return json_value.of_number(characters(found.as_string())); }
+                if(found.is_array() || found.is_object()) { return json_value.of_number(found.size()); }
+                return null;
+            }
+            if(function == jsonpath_expression.count_function) {
+                return json_value.of_number(nodes_of(e.operands.at(0), current).size());
+            }
+            if(function == jsonpath_expression.value_function) {
+                found := nodes_of(e.operands.at(0), current);
+                if(found.size() == 1) { return found.at(0); }
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** a nodes-typed expression: the values a query selects */
+    private def nodes_of(e: jsonpath_expression, current: json_value) : list<json_value> {
+        found := new list<json_value>();
+        start : json_value = root;
+        if(e.relative) { start = current; }
+        select(e.segments, start, null, found, null);
+        return found;
+    }
+
+    /** a singular query, walked step by step: the value, or null when there is none */
+    private def walk(e: jsonpath_expression, current: json_value) : json_value? {
+        here : json_value = root;
+        if(e.relative) { here = current; }
+        foreach(segment in e.segments) {
+            selector := segment.selectors.at(0);
+            if(selector.kind == jsonpath_selector.by_name) {
+                if(!here.is_object()) { return null; }
+                next := here.find(selector.name);
+                if(next == null) { return null; }
+                here = next!!;
+            } else {
+                if(!here.is_array()) { return null; }
+                i : _int64 = selector.index;
+                if(i < 0) { i = here.size() + i; }
+                if(i < 0 || i >= here.size()) { return null; }
+                here = here.at(i);
+            }
+        }
+        return here;
+    }
+
+    /** match() and search() */
+    private def logical_call(e: jsonpath_expression, current: json_value) : bool {
+        text := value_of(e.operands.at(0), current);
+        pattern := value_of(e.operands.at(1), current);
+        if(text == null || pattern == null || !text!!.is_string() || !pattern!!.is_string()) { return false; }
+        whole : bool = e.called == jsonpath_expression.match_function;
+        r := regex_for(pattern!!.as_string(), whole);
+        if(r == null) { return false; }
+        try {
+            return r!!.contains(text!!.as_string());
+        } catch(problem: exception) {
+            return false;       // text that is not valid UTF-8 (a lone surrogate from a \u escape)
+        }
+    }
+
+    /** the regex of an I-Regexp, made once per run; null for a pattern that is not an I-Regexp */
+    private def regex_for(pattern: string, whole: bool) : regex? {
+        if(refused == null) {
+            refused = new dictionary<string, bool>();
+            wholes = new dictionary<string, regex>();
+            parts = new dictionary<string, regex>();
+        }
+        if(refused!!.contains_key(pattern)) { return null; }
+        kept := parts!!;
+        if(whole) { kept = wholes!!; }
+        if(kept.contains_key(pattern)) { return kept[pattern]; }
+        made : regex? = null;
+        if(whole) { made = iregexp.whole(pattern); } else { made = iregexp.anywhere(pattern); }
+        if(made == null) {
+            refused!![pattern] = true;
+            return null;
+        }
+        kept[pattern] = made!!;
+        return made;
+    }
+
+    /** the number of Unicode characters in a UTF-8 text (every byte that does not continue a character) */
+    private static def characters(text: string) : _int64 {
+        bytes : _int8[] = text.data ?: new _int8[0];
+        count : _int64 = 0;
+        for(i : _int64 = 0; i < sizeof(bytes); i++) {
+            if((bytes[i] & 0xC0) != 0x80) { count++; }
+        }
+        return count;
+    }
+
+    // ---------------------------------------------------------------- comparisons (section 2.3.5.2.2)
+
+    private static def compare(comparator: _int64, left: json_value?, right: json_value?) : bool {
+        if(comparator == jsonpath_expression.equal) { return equal(left, right); }
+        if(comparator == jsonpath_expression.not_equal) { return !equal(left, right); }
+        if(comparator == jsonpath_expression.less) { return less(left, right); }
+        if(comparator == jsonpath_expression.less_or_equal) { return less(left, right) || equal(left, right); }
+        if(comparator == jsonpath_expression.greater) { return less(right, left); }
+        return less(right, left) || equal(left, right);
+    }
+
+    /** two Nothings are equal, Nothing and a value are not, values are equal as JSON (numbers by value) */
+    private static def equal(left: json_value?, right: json_value?) : bool {
+        if(left == null || right == null) { return left == null && right == null; }
+        return left!!.equals_value(right);
+    }
+
+    /** only numbers with numbers and strings with strings (by code point) are ordered */
+    private static def less(left: json_value?, right: json_value?) : bool {
+        if(left == null || right == null) { return false; }
+        a := left!!;
+        b := right!!;
+        if(a.is_number() && b.is_number()) { return a.as_number() < b.as_number(); }
+        if(a.is_string() && b.is_string()) { return compare_text(a.as_string(), b.as_string()) < 0; }
+        return false;
+    }
+
+    /** UTF-8 texts compared byte by byte as unsigned numbers - the order of their code points */
+    private static def compare_text(a: string, b: string) : _int64 {
+        x : _int8[] = a.data ?: new _int8[0];
+        y : _int8[] = b.data ?: new _int8[0];
+        n : _int64 = sizeof(x);
+        if(sizeof(y) < n) { n = sizeof(y); }
+        for(i : _int64 = 0; i < n; i++) {
+            p : _int64 = x[i] & 255;
+            q : _int64 = y[i] & 255;
+            if(p != q) { return p - q; }
+        }
+        return sizeof(x) - sizeof(y);
+    }
+}
