@@ -104,7 +104,7 @@ class jsonpath_run {
             next := new list<json_value>();
             next_places : list<jsonpath_node>? = null;
             if(tracking) { next_places = new list<jsonpath_node>(); }
-            for(i : _int64 = 0; i < current.size(); i++) {
+            for(i : long = 0; i < current.size(); i++) {
                 place : jsonpath_node? = null;
                 if(tracking) { place = places!!.at(i); }
                 if(segment.descendant) {
@@ -117,7 +117,7 @@ class jsonpath_run {
             places = next_places;
             if(current.size() == 0) { break; }
         }
-        for(i : _int64 = 0; i < current.size(); i++) {
+        for(i : long = 0; i < current.size(); i++) {
             values.add(current.at(i));
             if(tracking) { nodes!!.add(places!!.at(i)); }
         }
@@ -144,13 +144,13 @@ class jsonpath_run {
             apply(segment, here, here_place, out, out_places);
             // the children, the last first, so that the first comes off the stack next
             if(here.is_array()) {
-                for(i : _int64 = here.size() - 1; i >= 0; i--) {
+                for(i : long = here.size() - 1; i >= 0; i--) {
                     child := here.at(i);
                     stack.add(child);
                     if(tracking) { stack_places.add(here_place!!.element(i, child)); }
                 }
             } else if(here.is_object()) {
-                for(i : _int64 = here.size() - 1; i >= 0; i--) {
+                for(i : long = here.size() - 1; i >= 0; i--) {
                     child := here.value_at(i);
                     stack.add(child);
                     if(tracking) { stack_places.add(here_place!!.member(here.shared_key_at(i), child)); }
@@ -162,7 +162,7 @@ class jsonpath_run {
     /** one selector applied to one node */
     private def choose(selector: jsonpath_selector, value: json_value, place: jsonpath_node?, out: list<json_value>, out_places: list<jsonpath_node>?) {
         tracking : bool = out_places != null;
-        kind : _int64 = selector.kind;
+        kind : long = selector.kind;
         if(kind == jsonpath_selector.by_name) {
             if(!value.is_object()) { return; }
             found := value.find(selector.name);
@@ -171,13 +171,13 @@ class jsonpath_run {
             if(tracking) { out_places!!.add(place!!.member(selector.name, found!!)); }
         } else if(kind == jsonpath_selector.wildcard) {
             if(value.is_array()) {
-                for(i : _int64 = 0; i < value.size(); i++) {
+                for(i : long = 0; i < value.size(); i++) {
                     child := value.at(i);
                     out.add(child);
                     if(tracking) { out_places!!.add(place!!.element(i, child)); }
                 }
             } else if(value.is_object()) {
-                for(i : _int64 = 0; i < value.size(); i++) {
+                for(i : long = 0; i < value.size(); i++) {
                     child := value.value_at(i);
                     out.add(child);
                     if(tracking) { out_places!!.add(place!!.member(value.shared_key_at(i), child)); }
@@ -185,7 +185,7 @@ class jsonpath_run {
             }
         } else if(kind == jsonpath_selector.by_index) {
             if(!value.is_array()) { return; }
-            i : _int64 = selector.index;
+            i : long = selector.index;
             if(i < 0) { i = value.size() + i; }
             if(i < 0 || i >= value.size()) { return; }
             child := value.at(i);
@@ -197,7 +197,7 @@ class jsonpath_run {
         } else {
             condition := selector.condition!!;
             if(value.is_array()) {
-                for(i : _int64 = 0; i < value.size(); i++) {
+                for(i : long = 0; i < value.size(); i++) {
                     child := value.at(i);
                     if(test(condition, child)) {
                         out.add(child);
@@ -205,7 +205,7 @@ class jsonpath_run {
                     }
                 }
             } else if(value.is_object()) {
-                for(i : _int64 = 0; i < value.size(); i++) {
+                for(i : long = 0; i < value.size(); i++) {
                     child := value.value_at(i);
                     if(test(condition, child)) {
                         out.add(child);
@@ -219,17 +219,17 @@ class jsonpath_run {
     /** the slice of an array, as section 2.3.4.2.2 computes its bounds */
     private def slice(selector: jsonpath_selector, value: json_value, place: jsonpath_node?, out: list<json_value>, out_places: list<jsonpath_node>?) {
         tracking : bool = out_places != null;
-        step : _int64 = selector.step;
+        step : long = selector.step;
         if(step == 0) { return; }
-        length : _int64 = value.size();
+        length : long = value.size();
         if(step > 0) {
-            start : _int64 = 0;
-            end : _int64 = length;
+            start : long = 0;
+            end : long = length;
             if(selector.has_start) { start = normalize(selector.start, length); }
             if(selector.has_end) { end = normalize(selector.end, length); }
-            lower : _int64 = min(max(start, 0), length);
-            upper : _int64 = min(max(end, 0), length);
-            i : _int64 = lower;
+            lower : long = min(max(start, 0), length);
+            upper : long = min(max(end, 0), length);
+            i : long = lower;
             while(i < upper) {
                 child := value.at(i);
                 out.add(child);
@@ -237,13 +237,13 @@ class jsonpath_run {
                 i += step;
             }
         } else {
-            start : _int64 = length - 1;
-            end : _int64 = 0 - length - 1;
+            start : long = length - 1;
+            end : long = 0 - length - 1;
             if(selector.has_start) { start = normalize(selector.start, length); }
             if(selector.has_end) { end = normalize(selector.end, length); }
-            upper : _int64 = min(max(start, -1), length - 1);
-            lower : _int64 = min(max(end, -1), length - 1);
-            i : _int64 = upper;
+            upper : long = min(max(start, -1), length - 1);
+            lower : long = min(max(end, -1), length - 1);
+            i : long = upper;
             while(lower < i) {
                 child := value.at(i);
                 out.add(child);
@@ -253,17 +253,17 @@ class jsonpath_run {
         }
     }
 
-    private static def normalize(i: _int64, length: _int64) : _int64 {
+    private static def normalize(i: long, length: long) : long {
         if(i >= 0) { return i; }
         return length + i;
     }
 
-    private static def min(a: _int64, b: _int64) : _int64 {
+    private static def min(a: long, b: long) : long {
         if(a < b) { return a; }
         return b;
     }
 
-    private static def max(a: _int64, b: _int64) : _int64 {
+    private static def max(a: long, b: long) : long {
         if(a > b) { return a; }
         return b;
     }
@@ -272,7 +272,7 @@ class jsonpath_run {
 
     /** a logical expression for the node `current` */
     private def test(e: jsonpath_expression, current: json_value) : bool {
-        kind : _int64 = e.kind;
+        kind : long = e.kind;
         if(kind == jsonpath_expression.comparison) {
             return compare(e.comparator, value_of(e.operands.at(0), current), value_of(e.operands.at(1), current));
         }
@@ -303,11 +303,11 @@ class jsonpath_run {
 
     /** a value-typed expression: the value, or null for "Nothing" */
     private def value_of(e: jsonpath_expression, current: json_value) : json_value? {
-        kind : _int64 = e.kind;
+        kind : long = e.kind;
         if(kind == jsonpath_expression.literal) { return e.constant; }
         if(kind == jsonpath_expression.query) { return walk(e, current); }
         if(kind == jsonpath_expression.call) {
-            function : _int64 = e.called;
+            function : long = e.called;
             if(function == jsonpath_expression.length_function) {
                 argument := value_of(e.operands.at(0), current);
                 if(argument == null) { return null; }
@@ -350,7 +350,7 @@ class jsonpath_run {
                 here = next!!;
             } else {
                 if(!here.is_array()) { return null; }
-                i : _int64 = selector.index;
+                i : long = selector.index;
                 if(i < 0) { i = here.size() + i; }
                 if(i < 0 || i >= here.size()) { return null; }
                 here = here.at(i);
@@ -396,10 +396,10 @@ class jsonpath_run {
     }
 
     /** the number of Unicode characters in a UTF-8 text (every byte that does not continue a character) */
-    private static def characters(text: string) : _int64 {
-        bytes : _int8[] = text.data ?: new _int8[0];
-        count : _int64 = 0;
-        for(i : _int64 = 0; i < sizeof(bytes); i++) {
+    private static def characters(text: string) : long {
+        bytes : char[] = text.data ?: new char[0];
+        count : long = 0;
+        for(i : long = 0; i < sizeof(bytes); i++) {
             if((bytes[i] & 0xC0) != 0x80) { count++; }
         }
         return count;
@@ -407,7 +407,7 @@ class jsonpath_run {
 
     // ---------------------------------------------------------------- comparisons (section 2.3.5.2.2)
 
-    private static def compare(comparator: _int64, left: json_value?, right: json_value?) : bool {
+    private static def compare(comparator: long, left: json_value?, right: json_value?) : bool {
         if(comparator == jsonpath_expression.equal) { return equal(left, right); }
         if(comparator == jsonpath_expression.not_equal) { return !equal(left, right); }
         if(comparator == jsonpath_expression.less) { return less(left, right); }
@@ -433,14 +433,14 @@ class jsonpath_run {
     }
 
     /** UTF-8 texts compared byte by byte as unsigned numbers - the order of their code points */
-    private static def compare_text(a: string, b: string) : _int64 {
-        x : _int8[] = a.data ?: new _int8[0];
-        y : _int8[] = b.data ?: new _int8[0];
-        n : _int64 = sizeof(x);
+    private static def compare_text(a: string, b: string) : long {
+        x : char[] = a.data ?: new char[0];
+        y : char[] = b.data ?: new char[0];
+        n : long = sizeof(x);
         if(sizeof(y) < n) { n = sizeof(y); }
-        for(i : _int64 = 0; i < n; i++) {
-            p : _int64 = x[i] & 255;
-            q : _int64 = y[i] & 255;
+        for(i : long = 0; i < n; i++) {
+            p : long = x[i] & 255;
+            q : long = y[i] & 255;
             if(p != q) { return p - q; }
         }
         return sizeof(x) - sizeof(y);

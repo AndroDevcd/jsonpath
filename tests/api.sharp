@@ -156,10 +156,10 @@ tests "jsonpath.api" {
     }
 
     test "a deep document is searched without running out of stack" {
-        depth : _int64 = 20000;
+        depth : long = 20000;
         doc := json_value.new_array();
         inner := doc;
-        for(i : _int64 = 1; i < depth; i++) {
+        for(i : long = 1; i < depth; i++) {
             next := json_value.new_array();
             inner.add(next);
             inner = next;
@@ -171,7 +171,7 @@ tests "jsonpath.api" {
 }
 
 /** a row of the table of refused paths: the position and the reason */
-def refused(failures: char_buffer, query: string, position: _int64, reason: string) {
+def refused(failures: char_buffer, query: string, position: long, reason: string) {
     try {
         jsonpath.of(query);
         failures.append("\n  ").append(query).append(": accepted");

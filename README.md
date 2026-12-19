@@ -22,7 +22,7 @@ hone install github.com/androdevcd/jsonpath
 import ( jsonpath )
 ```
 
-Needs Sharp 0.7.8 or newer.
+Needs Sharp 0.8.0 or newer.
 
 ## Use
 

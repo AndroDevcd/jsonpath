@@ -16,14 +16,14 @@ mod jsonpath;
  */
 class jsonpath_exception base parse_exception {
     /** the index of the character in the query where the problem was found, from 0 */
-    position : _int64 = 0;
+    position : long = 0;
     /** the query that was refused */
     query : string = "";
     /** what is wrong, without the place ("expected ',' or ']'") */
     reason : string = "";
 
     /** `reason` found at `position` (from 0) of `query`; the message says both, with the column counted from 1 */
-    jsonpath_exception(reason: string, query: string, position: _int64)
+    jsonpath_exception(reason: string, query: string, position: long)
         -> base("jsonpath: " + reason + " at column " + (position + 1) + " of \"" + query + "\"") {
         self->reason = reason;
         self->query = query;

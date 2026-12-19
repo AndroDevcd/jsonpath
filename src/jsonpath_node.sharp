@@ -19,7 +19,7 @@ class jsonpath_node {
     private parent : jsonpath_node?;
     /** the member name that leads here from the parent, or null when an index does */
     private name : string?;
-    private index : _int64 = 0;
+    private index : long = 0;
 
     /** the root of a document */
     jsonpath_node(root: json_value) {
@@ -28,7 +28,7 @@ class jsonpath_node {
         name = null;
     }
 
-    private jsonpath_node(value: json_value, parent: jsonpath_node, name: string?, index: _int64) {
+    private jsonpath_node(value: json_value, parent: jsonpath_node, name: string?, index: long) {
         found = value;
         self->parent = parent;
         self->name = name;
@@ -41,7 +41,7 @@ class jsonpath_node {
     }
 
     /** the node of `value`, the element `index` of this node's value */
-    def element(index: _int64, value: json_value) : jsonpath_node {
+    def element(index: long, value: json_value) : jsonpath_node {
         return new jsonpath_node(value, self, null, index);
     }
 
@@ -78,9 +78,9 @@ class jsonpath_node {
             if(step.name == null) {
                 out.append("" + step.index);
             } else {
-                bytes : _int8[] = step.name!!.data ?: new _int8[0];
-                for(i : _int64 = 0; i < sizeof(bytes); i++) {
-                    c : _int64 = bytes[i];
+                bytes : char[] = step.name!!.data ?: new char[0];
+                for(i : long = 0; i < sizeof(bytes); i++) {
+                    c : long = bytes[i];
                     if(c == '~') { out.append("~0"); }
                     else if(c == '/') { out.append("~1"); }
                     else { out.append_char(c); }
@@ -109,9 +109,9 @@ class jsonpath_node {
 
     /** a member name as a normalized path writes it: `'` and `\` escaped, control characters as \b \f \n \r \t or \u00xx */
     private static def escape_name(out: char_buffer, name: string) {
-        bytes : _int8[] = name.data ?: new _int8[0];
-        for(i : _int64 = 0; i < sizeof(bytes); i++) {
-            c : _int64 = bytes[i];
+        bytes : char[] = name.data ?: new char[0];
+        for(i : long = 0; i < sizeof(bytes); i++) {
+            c : long = bytes[i];
             if(c == '\'') { out.append("\\'"); }
             else if(c == '\\') { out.append("\\\\"); }
             else if(c == 8) { out.append("\\b"); }
@@ -129,7 +129,7 @@ class jsonpath_node {
         }
     }
 
-    private static def hex_digit(d: _int64) : _int64 {
+    private static def hex_digit(d: long) : long {
         if(d < 10) { return '0' + d; }
         return 'a' + d - 10;
     }

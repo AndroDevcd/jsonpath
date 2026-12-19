@@ -18,7 +18,7 @@ class jsonpath_segment {
     /** true when this is a singular segment: a child segment with one name or one index, written without spaces inside */
     def is_singular() : bool {
         if(descendant || spaced || selectors.size() != 1) { return false; }
-        kind : _int64 = selectors.at(0).kind;
+        kind : long = selectors.at(0).kind;
         return kind == jsonpath_selector.by_name || kind == jsonpath_selector.by_index;
     }
 }
@@ -30,28 +30,28 @@ class jsonpath_segment {
  */
 class jsonpath_selector {
     /** the kinds */
-    static const by_name : _int64 = 0;
-    static const wildcard : _int64 = 1;
-    static const by_index : _int64 = 2;
-    static const slice : _int64 = 3;
-    static const filter : _int64 = 4;
+    static const by_name : long = 0;
+    static const wildcard : long = 1;
+    static const by_index : long = 2;
+    static const slice : long = 3;
+    static const filter : long = 4;
 
     /** which of the five kinds */
-    kind : _int64 = 0;
+    kind : long = 0;
     /** by_name: the member name, with its escapes decoded */
     name : string = "";
     /** by_index: the index; negative counts from the end */
-    index : _int64 = 0;
+    index : long = 0;
     /** slice: start, end and step, and whether start and end were written */
-    start : _int64 = 0;
-    end : _int64 = 0;
-    step : _int64 = 1;
+    start : long = 0;
+    end : long = 0;
+    step : long = 1;
     has_start : bool = false;
     has_end : bool = false;
     /** filter: the logical expression */
     condition : jsonpath_expression? = null;
 
-    jsonpath_selector(kind: _int64) {
+    jsonpath_selector(kind: long) {
         self->kind = kind;
     }
 }
@@ -63,42 +63,42 @@ class jsonpath_selector {
  */
 class jsonpath_expression {
     /** the kinds */
-    static const either : _int64 = 0;
-    static const both : _int64 = 1;
-    static const negation : _int64 = 2;
-    static const comparison : _int64 = 3;
-    static const literal : _int64 = 4;
-    static const query : _int64 = 5;
-    static const call : _int64 = 6;
+    static const either : long = 0;
+    static const both : long = 1;
+    static const negation : long = 2;
+    static const comparison : long = 3;
+    static const literal : long = 4;
+    static const query : long = 5;
+    static const call : long = 6;
 
     /** the comparison operators */
-    static const equal : _int64 = 0;
-    static const not_equal : _int64 = 1;
-    static const less : _int64 = 2;
-    static const less_or_equal : _int64 = 3;
-    static const greater : _int64 = 4;
-    static const greater_or_equal : _int64 = 5;
+    static const equal : long = 0;
+    static const not_equal : long = 1;
+    static const less : long = 2;
+    static const less_or_equal : long = 3;
+    static const greater : long = 4;
+    static const greater_or_equal : long = 5;
 
     /** the types of the standard's type system (section 2.4.1) */
-    static const value_type : _int64 = 0;
-    static const logical_type : _int64 = 1;
-    static const nodes_type : _int64 = 2;
+    static const value_type : long = 0;
+    static const logical_type : long = 1;
+    static const nodes_type : long = 2;
 
     /** the functions */
-    static const length_function : _int64 = 0;
-    static const count_function : _int64 = 1;
-    static const match_function : _int64 = 2;
-    static const search_function : _int64 = 3;
-    static const value_function : _int64 = 4;
+    static const length_function : long = 0;
+    static const count_function : long = 1;
+    static const match_function : long = 2;
+    static const search_function : long = 3;
+    static const value_function : long = 4;
 
     /** which kind of node */
-    kind : _int64 = 0;
+    kind : long = 0;
     /** where it starts in the query, from 0 */
-    position : _int64 = 0;
+    position : long = 0;
     /** either / both: the operands; negation: the one operand; comparison: left and right; call: the arguments */
     operands : list<jsonpath_expression> = new list<jsonpath_expression>();
     /** comparison: the operator */
-    comparator : _int64 = 0;
+    comparator : long = 0;
     /** literal: the value (a JSON null for `null`) */
     constant : json_value? = null;
     /** query: true for `@...`, false for `$...` */
@@ -108,17 +108,17 @@ class jsonpath_expression {
     /** query: true when it selects at most one node (only names and indexes, no `..`) */
     singular : bool = false;
     /** call: which function */
-    called : _int64 = 0;
+    called : long = 0;
     /** call: the type of its result */
-    result : _int64 = 0;
+    result : long = 0;
 
-    jsonpath_expression(kind: _int64, position: _int64) {
+    jsonpath_expression(kind: long, position: long) {
         self->kind = kind;
         self->position = position;
     }
 
     /** the name of a function, as written in a query */
-    static def function_name(function: _int64) : string {
+    static def function_name(function: long) : string {
         if(function == length_function) { return "length"; }
         if(function == count_function) { return "count"; }
         if(function == match_function) { return "match"; }

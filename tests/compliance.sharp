@@ -28,9 +28,9 @@ class cts {
 /** runs every case whose name starts with `section` + ","; the failures, one line each ("" when all pass) */
 def check_section(section: string) : string {
     failures := new char_buffer();
-    count : _int64 = 0;
+    count : long = 0;
     cases := cts.all();
-    for(i : _int64 = 0; i < cases.size(); i++) {
+    for(i : long = 0; i < cases.size(); i++) {
         one := cases.at(i);
         name := one.member("name").as_string();
         if(!name.starts_with(section + ", ")) { continue; }
@@ -64,7 +64,7 @@ def check_case(one: json_value) : string {
     alternatives := one.member("results");
     paths := one.member("results_paths");
     first : string = "";
-    for(k : _int64 = 0; k < alternatives.size(); k++) {
+    for(k : long = 0; k < alternatives.size(); k++) {
         problem := compare(nodes, alternatives.at(k), paths.at(k));
         if(problem == "") { return ""; }
         if(k == 0) { first = problem; }
@@ -104,7 +104,7 @@ tests "jsonpath.compliance" {
     test "every case of the suite is in one of the sections" {
         cases := cts.all();
         outside := new char_buffer();
-        for(i : _int64 = 0; i < cases.size(); i++) {
+        for(i : long = 0; i < cases.size(); i++) {
             name := cases.at(i).member("name").as_string();
             found : bool = false;
             foreach(section in sections()) {

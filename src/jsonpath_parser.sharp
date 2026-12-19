@@ -16,14 +16,14 @@ import ( std.io, std.data )
  */
 class jsonpath_parser {
     private source : string;
-    private text : _int8[];
-    private n : _int64 = 0;
-    private pos : _int64 = 0;
+    private text : char[];
+    private n : long = 0;
+    private pos : long = 0;
 
     /** a parser for `query` */
     jsonpath_parser(query: string) {
         source = query;
-        text = query.data ?: new _int8[0];
+        text = query.data ?: new char[0];
         n = sizeof(text);
     }
 
@@ -49,7 +49,7 @@ class jsonpath_parser {
     private def parse_segments() : list<jsonpath_segment> {
         segments := new list<jsonpath_segment>();
         while(true) {
-            save : _int64 = pos;
+            save : long = pos;
             skip_blank();
             if(pos < n && (at() == '.' || at() == '[')) {
                 segments.add(parse_segment());
@@ -97,7 +97,7 @@ class jsonpath_parser {
 
     /** `name` after `.` or `..`: letters, digits, `_` and any character outside ASCII, not starting with a digit */
     private def parse_shorthand() : jsonpath_selector {
-        start : _int64 = pos;
+        start : long = pos;
         pos++;
         while(pos < n && (is_name_first(at()) || is_digit(at()))) { pos++; }
         selector := new jsonpath_selector(jsonpath_selector.by_name);
@@ -127,7 +127,7 @@ class jsonpath_parser {
 
     private def parse_selector() : jsonpath_selector {
         if(pos >= n) { throw fail("expected a selector", pos); }
-        c : _int64 = at();
+        c : long = at();
         if(c == '\'' || c == '"') {
             selector := new jsonpath_selector(jsonpath_selector.by_name);
             selector.name = parse_string();
@@ -156,8 +156,8 @@ class jsonpath_parser {
     private def parse_index_or_slice() : jsonpath_selector {
         selector := new jsonpath_selector(jsonpath_selector.slice);
         if(at() != ':') {
-            first : _int64 = parse_int();
-            save : _int64 = pos;
+            first : long = parse_int();
+            save : long = pos;
             skip_blank();
             if(pos >= n || at() != ':') {
                 pos = save;
@@ -186,8 +186,8 @@ class jsonpath_parser {
     }
 
     /** an integer of the standard: no leading zero, no -0, within -(2^53 - 1) .. 2^53 - 1 */
-    private def parse_int() : _int64 {
-        start : _int64 = pos;
+    private def parse_int() : long {
+        start : long = pos;
         negative : bool = false;
         if(at() == '-') {
             negative = true;
@@ -200,8 +200,8 @@ class jsonpath_parser {
             if(pos < n && is_digit(at())) { throw fail("an integer does not start with 0", start); }
             return 0;
         }
-        value : _int64 = 0;
-        digits : _int64 = 0;
+        value : long = 0;
+        digits : long = 0;
         while(pos < n && is_digit(at())) {
             if(digits < 17) { value = value * 10 + (at() - '0'); }
             digits++;
@@ -216,13 +216,13 @@ class jsonpath_parser {
 
     /** a string in single or double quotes, its escapes decoded (section 2.3.1.1) */
     private def parse_string() : string {
-        start : _int64 = pos;
-        quote : _int64 = at();
+        start : long = pos;
+        quote : long = at();
         pos++;
         out := new char_buffer();
         while(true) {
             if(pos >= n) { throw fail("the string is not closed", start); }
-            c : _int64 = at();
+            c : long = at();
             if(c == quote) {
                 pos++;
                 return out.build();
@@ -230,7 +230,7 @@ class jsonpath_parser {
             if(c == '\\') {
                 pos++;
                 if(pos >= n) { throw fail("the string is not closed", start); }
-                e : _int64 = at();
+                e : long = at();
                 if(e == 'b') { out.append_char(8); }
                 else if(e == 'f') { out.append_char(12); }
                 else if(e == 'n') { out.append_char(10); }
@@ -240,16 +240,16 @@ class jsonpath_parser {
                 else if(e == '\\') { out.append_char('\\'); }
                 else if(e == quote) { out.append_char(quote); }
                 else if(e == 'u') {
-                    escape_at : _int64 = pos - 1;
+                    escape_at : long = pos - 1;
                     pos++;
-                    code : _int64 = parse_hex4(escape_at);
+                    code : long = parse_hex4(escape_at);
                     if(code >= 0xDC00 && code <= 0xDFFF) { throw fail("a low surrogate without a high one before it", escape_at); }
                     if(code >= 0xD800 && code <= 0xDBFF) {
                         if(pos + 1 >= n || at() != '\\' || text[pos + 1] != 'u') {
                             throw fail("a high surrogate without a low one after it", escape_at);
                         }
                         pos += 2;
-                        low : _int64 = parse_hex4(escape_at);
+                        low : long = parse_hex4(escape_at);
                         if(low < 0xDC00 || low > 0xDFFF) { throw fail("a high surrogate without a low one after it", escape_at); }
                         code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
                     }
@@ -269,12 +269,12 @@ class jsonpath_parser {
     }
 
     /** four hexadecimal digits at pos */
-    private def parse_hex4(escape_at: _int64) : _int64 {
+    private def parse_hex4(escape_at: long) : long {
         if(pos + 4 > n) { throw fail("\\u needs four hexadecimal digits", escape_at); }
-        value : _int64 = 0;
-        for(k : _int64 = 0; k < 4; k++) {
-            c : _int64 = at();
-            digit : _int64 = 0;
+        value : long = 0;
+        for(k : long = 0; k < 4; k++) {
+            c : long = at();
+            digit : long = 0;
             if(c >= '0' && c <= '9') { digit = c - '0'; }
             else if(c >= 'a' && c <= 'f') { digit = c - 'a' + 10; }
             else if(c >= 'A' && c <= 'F') { digit = c - 'A' + 10; }
@@ -286,7 +286,7 @@ class jsonpath_parser {
     }
 
     /** the UTF-8 bytes of a code point */
-    static def append_utf8(out: char_buffer, code: _int64) {
+    static def append_utf8(out: char_buffer, code: long) {
         if(code < 0x80) {
             out.append_char(code);
         } else if(code < 0x800) {
@@ -310,10 +310,10 @@ class jsonpath_parser {
     private def parse_logical() : jsonpath_expression {
         left := parse_both();
         while(true) {
-            save : _int64 = pos;
+            save : long = pos;
             skip_blank();
             if(pos + 1 < n && at() == '|' && text[pos + 1] == '|') {
-                at_operator : _int64 = pos;
+                at_operator : long = pos;
                 pos += 2;
                 skip_blank();
                 right := parse_both();
@@ -339,10 +339,10 @@ class jsonpath_parser {
     private def parse_both() : jsonpath_expression {
         left := parse_basic();
         while(true) {
-            save : _int64 = pos;
+            save : long = pos;
             skip_blank();
             if(pos + 1 < n && at() == '&' && text[pos + 1] == '&') {
-                at_operator : _int64 = pos;
+                at_operator : long = pos;
                 pos += 2;
                 skip_blank();
                 right := parse_basic();
@@ -370,7 +370,7 @@ class jsonpath_parser {
      */
     private def parse_basic() : jsonpath_expression {
         if(pos >= n) { throw fail("expected an expression", pos); }
-        start : _int64 = pos;
+        start : long = pos;
         if(at() == '!') {
             pos++;
             skip_blank();
@@ -392,10 +392,10 @@ class jsonpath_parser {
             return inner;
         }
         left := parse_comparable();
-        save : _int64 = pos;
+        save : long = pos;
         skip_blank();
-        at_operator : _int64 = pos;
-        comparator : _int64 = read_comparator();
+        at_operator : long = pos;
+        comparator : long = read_comparator();
         if(comparator < 0) {
             pos = save;
             return left;
@@ -412,7 +412,7 @@ class jsonpath_parser {
     }
 
     private def parse_parenthesis() : jsonpath_expression {
-        open : _int64 = pos;
+        open : long = pos;
         pos++;
         skip_blank();
         inner := parse_logical();
@@ -425,18 +425,18 @@ class jsonpath_parser {
 
     /** throws when a comparison operator follows */
     private def refuse_comparison(reason: string) {
-        save : _int64 = pos;
+        save : long = pos;
         skip_blank();
-        at_operator : _int64 = pos;
+        at_operator : long = pos;
         if(read_comparator() >= 0) { throw fail(reason, at_operator); }
         pos = save;
     }
 
     /** the comparison operator at pos (and moves past it), or -1 */
-    private def read_comparator() : _int64 {
+    private def read_comparator() : long {
         if(pos >= n) { return -1; }
-        c : _int64 = at();
-        next : _int64 = 0;
+        c : long = at();
+        next : long = 0;
         if(pos + 1 < n) { next = text[pos + 1]; }
         if(c == '=' && next == '=') { pos += 2; return jsonpath_expression.equal; }
         if(c == '!' && next == '=') { pos += 2; return jsonpath_expression.not_equal; }
@@ -450,8 +450,8 @@ class jsonpath_parser {
     /** a literal, a query (`@...`, `$...`) or a function call */
     private def parse_comparable() : jsonpath_expression {
         if(pos >= n) { throw fail("expected a value, a query or a function", pos); }
-        start : _int64 = pos;
-        c : _int64 = at();
+        start : long = pos;
+        c : long = at();
         if(c == '@' || c == '$') {
             pos++;
             q := new jsonpath_expression(jsonpath_expression.query, start);
@@ -495,7 +495,7 @@ class jsonpath_parser {
 
     /** a number: an integer or -0, then a fraction and an exponent if written */
     private def parse_number() : jsonpath_expression {
-        start : _int64 = pos;
+        start : long = pos;
         if(at() == '-') { pos++; }
         if(pos >= n || !is_digit(at())) { throw fail("expected a digit", pos); }
         if(at() == '0') {
@@ -521,9 +521,9 @@ class jsonpath_parser {
     }
 
     /** `name(argument, ...)` with the arguments checked against the function's parameter types */
-    private def parse_call(name: string, start: _int64) : jsonpath_expression {
+    private def parse_call(name: string, start: long) : jsonpath_expression {
         called := new jsonpath_expression(jsonpath_expression.call, start);
-        parameters := new list<_int64>();
+        parameters := new list<long>();
         if(name == "length") {
             called.called = jsonpath_expression.length_function;
             called.result = jsonpath_expression.value_type;
@@ -570,7 +570,7 @@ class jsonpath_parser {
             if(parameters.size() == 1) { words = " argument"; }
             throw fail(name + "() takes " + parameters.size() + words + ", not " + called.operands.size(), start);
         }
-        for(i : _int64 = 0; i < parameters.size(); i++) {
+        for(i : long = 0; i < parameters.size(); i++) {
             argument := called.operands.at(i);
             if(parameters.at(i) == jsonpath_expression.value_type) {
                 if(!is_value(argument)) {
@@ -618,38 +618,38 @@ class jsonpath_parser {
 
     // ---------------------------------------------------------------- characters
 
-    private def at() : _int64 {
+    private def at() : long {
         return text[pos];
     }
 
     /** moves past whitespace; true when there was some */
     private def skip_blank() : bool {
-        start : _int64 = pos;
+        start : long = pos;
         while(pos < n && is_blank(at())) { pos++; }
         return pos > start;
     }
 
     /** space, tab, line feed, carriage return */
-    private static def is_blank(c: _int64) : bool {
+    private static def is_blank(c: long) : bool {
         return c == ' ' || c == 9 || c == 10 || c == 13;
     }
 
-    private static def is_digit(c: _int64) : bool {
+    private static def is_digit(c: long) : bool {
         return c >= '0' && c <= '9';
     }
 
     /** a letter, `_`, or any byte of a character outside ASCII */
-    private static def is_name_first(c: _int64) : bool {
+    private static def is_name_first(c: long) : bool {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c < 0;
     }
 
-    private static def describe(c: _int64) : string {
+    private static def describe(c: long) : string {
         if(c == ' ') { return "whitespace"; }
-        if(c >= 32 && c < 127) { return "'" + new string(c as _int8) + "'"; }
+        if(c >= 32 && c < 127) { return "'" + new string(c as char) + "'"; }
         return "the character " + (c & 255);
     }
 
-    private def fail(reason: string, place: _int64) : jsonpath_exception {
+    private def fail(reason: string, place: long) : jsonpath_exception {
         return new jsonpath_exception(reason, source, place);
     }
 }

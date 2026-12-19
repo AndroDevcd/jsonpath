@@ -29,12 +29,12 @@ class iregexp {
     /** true when `pattern` is an I-Regexp (RFC 9485) */
     static def is_valid(pattern: string) : bool {
         codes := code_points(pattern);
-        length : _int64 = sizeof(codes);
-        pos : _int64 = 0;
-        depth : _int64 = 0;
+        length : long = sizeof(codes);
+        pos : long = 0;
+        depth : long = 0;
         expect_atom : bool = true;
         while(pos < length) {
-            c : _int64 = codes[pos];
+            c : long = codes[pos];
             if(c == '(') {
                 depth++;
                 pos++;
@@ -86,15 +86,15 @@ class iregexp {
 
     /** the PCRE2 pattern for an I-Regexp (assumed valid), anchored at both ends or not (what whole() and anywhere() compile) */
     private static def translate(pattern: string, anchored: bool) : string {
-        source : _int8[] = pattern.data ?: new _int8[0];
-        n : _int64 = sizeof(source);
+        source : char[] = pattern.data ?: new char[0];
+        n : long = sizeof(source);
         out := new char_buffer(n + 24);
         out.append("(*UTF)");
         if(anchored) { out.append("\\A"); }
         out.append("(?:");
-        pos : _int64 = 0;
+        pos : long = 0;
         while(pos < n) {
-            c : _int64 = source[pos];
+            c : long = source[pos];
             if(c == '.') {
                 out.append("[^\\n\\r]");
                 pos++;
@@ -106,7 +106,7 @@ class iregexp {
                 out.append_char(c);
                 pos++;
                 while(pos < n) {
-                    k : _int64 = source[pos];
+                    k : long = source[pos];
                     out.append_char(k);
                     pos++;
                     if(k == '\\') {
@@ -147,12 +147,12 @@ class iregexp {
     // ---------------------------------------------------------------- the parts of the check
 
     /** `{n}`, `{n,}`, `{n,m}` from after the `{`; the position after the `}`, or -1 */
-    private static def check_range(codes: _int64[], start: _int64) : _int64 {
-        pos : _int64 = start;
+    private static def check_range(codes: long[], start: long) : long {
+        pos : long = start;
         digits_first : bool = false;
         comma : bool = false;
         while(pos < sizeof(codes)) {
-            c : _int64 = codes[pos];
+            c : long = codes[pos];
             if(c >= '0' && c <= '9') {
                 if(!comma) { digits_first = true; }
                 pos++;
@@ -171,9 +171,9 @@ class iregexp {
     }
 
     /** a class from after the `[`; the position after the `]`, or -1 */
-    private static def check_class(codes: _int64[], start: _int64) : _int64 {
-        length : _int64 = sizeof(codes);
-        pos : _int64 = start;
+    private static def check_class(codes: long[], start: long) : long {
+        length : long = sizeof(codes);
+        pos : long = start;
         if(pos >= length) { return -1; }
         if(codes[pos] == '^') { pos++; }
         has_item : bool = false;
@@ -182,13 +182,13 @@ class iregexp {
             pos++;
         }
         while(pos < length) {
-            c : _int64 = codes[pos];
+            c : long = codes[pos];
             if(c == ']') {
                 if(has_item) { return pos + 1; }
                 return -1;
             }
             if(c == '-' && pos + 1 < length && codes[pos + 1] == ']') { return pos + 2; }
-            next : _int64 = class_atom(codes, pos);
+            next : long = class_atom(codes, pos);
             if(next < 0) { return -1; }
             plain : bool = next < 1000000000;
             if(!plain) { next -= 1000000000; }
@@ -197,7 +197,7 @@ class iregexp {
             if(plain && pos < length && codes[pos] == '-') {
                 if(pos + 1 < length && codes[pos + 1] == ']') { return pos + 2; }
                 pos++;
-                after : _int64 = class_atom(codes, pos);
+                after : long = class_atom(codes, pos);
                 if(after < 0 || after >= 1000000000) { return -1; }
                 pos = after;
             }
@@ -209,16 +209,16 @@ class iregexp {
      * one item of a class at `pos`: the position after it, plus 1000000000 when it is a category (which cannot be
      * the end of a range), or -1
      */
-    private static def class_atom(codes: _int64[], pos: _int64) : _int64 {
-        length : _int64 = sizeof(codes);
+    private static def class_atom(codes: long[], pos: long) : long {
+        length : long = sizeof(codes);
         if(pos >= length) { return -1; }
-        c : _int64 = codes[pos];
+        c : long = codes[pos];
         if(c == '\\') {
             if(pos + 1 >= length) { return -1; }
-            e : _int64 = codes[pos + 1];
+            e : long = codes[pos + 1];
             if(is_single_escape(e)) { return pos + 2; }
             if(e == 'p' || e == 'P') {
-                after : _int64 = check_category(codes, pos + 2);
+                after : long = check_category(codes, pos + 2);
                 if(after < 0) { return -1; }
                 return after + 1000000000;
             }
@@ -229,23 +229,23 @@ class iregexp {
     }
 
     /** after a backslash outside a class; the position after the escape, or -1 */
-    private static def check_escape(codes: _int64[], pos: _int64) : _int64 {
+    private static def check_escape(codes: long[], pos: long) : long {
         if(pos >= sizeof(codes)) { return -1; }
-        e : _int64 = codes[pos];
+        e : long = codes[pos];
         if(is_single_escape(e)) { return pos + 1; }
         if(e == 'p' || e == 'P') { return check_category(codes, pos + 1); }
         return -1;
     }
 
     /** `{Lu}` at `pos`; the position after the `}`, or -1 */
-    private static def check_category(codes: _int64[], pos: _int64) : _int64 {
-        length : _int64 = sizeof(codes);
+    private static def check_category(codes: long[], pos: long) : long {
+        length : long = sizeof(codes);
         if(pos >= length || codes[pos] != '{') { return -1; }
-        close : _int64 = pos + 1;
+        close : long = pos + 1;
         while(close < length && codes[close] != '}') { close++; }
         if(close >= length) { return -1; }
         name := new char_buffer();
-        for(i : _int64 = pos + 1; i < close; i++) {
+        for(i : long = pos + 1; i < close; i++) {
             if(codes[i] < 'A' || codes[i] > 'z') { return -1; }
             name.append_char(codes[i]);
         }
@@ -254,35 +254,35 @@ class iregexp {
         return close + 1;
     }
 
-    private static def is_single_escape(c: _int64) : bool {
+    private static def is_single_escape(c: long) : bool {
         if(c < 0 || c > 127) { return false; }
         return io_strings.index_of(single_escapes, c) >= 0;
     }
 
     /** the code points of a UTF-8 text (a byte that is not part of a valid sequence counts as one) */
-    private static def code_points(text: string) : _int64[] {
-        bytes : _int8[] = text.data ?: new _int8[0];
-        n : _int64 = sizeof(bytes);
-        found := new _int64[n];
-        count : _int64 = 0;
-        i : _int64 = 0;
+    private static def code_points(text: string) : long[] {
+        bytes : char[] = text.data ?: new char[0];
+        n : long = sizeof(bytes);
+        found := new long[n];
+        count : long = 0;
+        i : long = 0;
         while(i < n) {
-            b : _int64 = bytes[i] & 255;
-            extra : _int64 = 0;
-            code : _int64 = b;
+            b : long = bytes[i] & 255;
+            extra : long = 0;
+            code : long = b;
             if(b >= 0xF0) { extra = 3; code = b & 0x07; }
             else if(b >= 0xE0) { extra = 2; code = b & 0x0F; }
             else if(b >= 0xC0) { extra = 1; code = b & 0x1F; }
             if(i + extra >= n + 0 && extra > 0) { extra = 0; code = b; }
-            for(k : _int64 = 1; k <= extra; k++) {
+            for(k : long = 1; k <= extra; k++) {
                 code = (code << 6) | (bytes[i + k] & 0x3F);
             }
             found[count] = code;
             count++;
             i += extra + 1;
         }
-        result := new _int64[count];
-        for(k : _int64 = 0; k < count; k++) { result[k] = found[k]; }
+        result := new long[count];
+        for(k : long = 0; k < count; k++) { result[k] = found[k]; }
         return result;
     }
 }
